@@ -5,7 +5,6 @@ const $view = document.getElementById('view');
 let S = null;
 let view = 'hub';
 let selTicket = null;
-let selReview = null;
 let settingsDraft = null;
 const globeCanvas = document.createElement('canvas');
 globeCanvas.id = 'globe';
@@ -54,7 +53,7 @@ const STATUS = {
   new: ['New', ''], 'needs-repo': ['Pick a repo', 'wait'], planning: ['Planning', 'work'], 'plan-ready': ['Plan to approve', 'wait'],
   'plan-stale': ['Plan out of date', 'wait'], queued: ['Queued', 'work'], branching: ['Creating branch', 'work'], implementing: ['Implementing', 'work'],
   blocked: ['Needs you', 'wait'], 'writing-brief': ['Writing brief', 'work'], 'pr-ready-running': ['Writing PR', 'work'], done: ['Ready to ship', 'good'],
-  shipping: ['Pushing', 'work'], shipped: ['PR opened', 'good'], 'ship-failed': ['Not pushed', 'bad'],
+  shipping: ['Pushing', 'work'], shipped: ['Done · PR opened', 'good'], 'ship-failed': ['Not pushed', 'bad'],
   dirty: ['Uncommitted changes', 'wait'], error: ['Error', 'bad']
 };
 const REVIEW_STATUS = {
@@ -69,14 +68,13 @@ function tickets() {
     .sort((a, b) => (NEEDS_YOU_T.includes(b.status) - NEEDS_YOU_T.includes(a.status)) || a.key.localeCompare(b.key));
 }
 function reviews() { return Object.values(S.reviews).filter((r) => r.assigned).sort((a, b) => String(b.updated).localeCompare(String(a.updated))); }
-function reviewNeedsYou(r) { return (r.status === 'has-findings' && !r.posted) || r.status === 'clean' || r.status === 'error'; }
 
 // ---------- tabs ----------
 function renderTabs() {
-  const counts = { tickets: tickets().filter((t) => NEEDS_YOU_T.includes(t.status)).length, review: reviews().filter(reviewNeedsYou).length };
+  const counts = { tickets: tickets().filter((t) => NEEDS_YOU_T.includes(t.status)).length };
   document.querySelectorAll('.tab').forEach((b) => {
     b.setAttribute('aria-selected', String(b.dataset.view === view));
-    const base = { hub: 'Command Center', tickets: 'Tickets', dev: 'Development', review: 'PR Review', settings: 'Settings' }[b.dataset.view];
+    const base = { hub: 'Command Center', tickets: 'Tickets', dev: 'Development', settings: 'Settings' }[b.dataset.view];
     b.textContent = base;
     const c = counts[b.dataset.view];
     if (c) b.append(el('span', { class: 'count', 'aria-label': `${c} need you` }, c));
@@ -86,74 +84,105 @@ document.querySelectorAll('.tab').forEach((b) => b.addEventListener('click', () 
 function go(v, opts = {}) {
   view = v;
   if (opts.ticket) selTicket = opts.ticket;
-  if (opts.review) selReview = opts.review;
   if (v === 'settings') settingsDraft = null;
   render();
 }
 
 // ---------- Command Center ----------
-function tokenBar() {
+// Built once and refilled, so the globe and the usage bars keep animating
+// instead of restarting on every state update.
+const MYPR_STATUS = {
+  open: ['Open', ''], conflict: ['Merge conflict', 'bad'], comments: ['Comments to fix', 'wait'], fixing: ['Raphael fixing', 'work'],
+  pushed: ['Fix pushed', 'good'], 'needs-you': ['Needs you', 'wait'], error: ['Error', 'bad']
+};
+const USAGE = [['a1my', '#FFDC78'], ['Raphael', '#FF7300'], ['Veronica', '#E07A3A'], ['pr-ready', '#FFB27A']];
+const usageEl = el('section', { class: 'hub-panel hub-usage', 'aria-label': 'Claude usage today' },
+  el('div', { class: 'hub-panel-head' }, el('h2', {}, 'Claude usage today'), el('span', { class: 'usage-total mono' })),
+  el('div', { class: 'usage-bars' }, USAGE.map(([a, c]) => el('div', { class: 'usage-row', 'data-agent': a },
+    el('span', { class: 'usage-name', style: `color:${c}` }, a),
+    el('span', { class: 'usage-track' }, el('span', { class: 'usage-fill', style: `--c:${c}` })),
+    el('span', { class: 'usage-n mono' })))),
+  el('p', { class: 'usage-ticker small muted', 'aria-live': 'polite' }));
+const hubPanel = (area, title, sub) => {
+  const body = el('div', { class: 'hub-scroll' });
+  const extra = el('div', { class: 'actions' });
+  const node = el('section', { class: `hub-panel hub-${area}`, 'aria-label': title },
+    el('div', { class: 'hub-panel-head' }, el('h2', {}, title), extra), sub ? el('p', { class: 'small muted' }, sub) : null, body);
+  return { node, body, extra };
+};
+const hub = {
+  wip: hubPanel('wip', 'Work in progress', 'Your open PRs. Raphael fixes verified review comments and FANG pushes only that PR branch.'),
+  review: hubPanel('review', 'Assigned to review', 'Veronica reviews, then comments or approves.'),
+  tickets: hubPanel('tickets', 'Tickets to work'),
+  conflicts: hubPanel('conflicts', 'Merge conflicts', 'Base merged into your branch, never the other way. develop and main are never pushed.'),
+  globe: el('section', { class: 'hub-globe', 'aria-label': 'Workflow globe' }, globeCanvas)
+};
+const hubShell = [hub.wip.node, usageEl, hub.globe, hub.tickets.node, hub.conflicts.node, hub.review.node];
+
+function updateUsage() {
   const by = S.tokens?.byAgent || {};
-  const order = [['a1my', '#FFDC78'], ['Raphael', '#FF7300'], ['Veronica', '#B44100'], ['pr-ready', '#FFB27A']];
-  const total = order.reduce((n, [a]) => n + (by[a]?.tokens || 0), 0);
-  return el('div', { class: 'token-bar', role: 'status', 'aria-label': 'Token usage today' },
-    el('strong', {}, 'Tokens today'),
-    el('span', { class: 'total' }, kfmt(total)),
-    el('span', { class: 'split', 'aria-hidden': 'true' }, order.map(([a, c]) => el('span', { style: `width:${total ? ((by[a]?.tokens || 0) / total) * 100 : 0}%;background:${c}` }))),
-    order.map(([a, c]) => el('span', {}, el('span', { style: `color:${c}` }, a), ' ', kfmt(by[a]?.tokens || 0)))
-  );
+  const n = (a) => by[a]?.tokens || 0;
+  const max = Math.max(1, ...USAGE.map(([a]) => n(a)));
+  usageEl.querySelector('.usage-total').textContent = `${kfmt(USAGE.reduce((t, [a]) => t + n(a), 0))} tokens`;
+  for (const [a] of USAGE) {
+    const row = usageEl.querySelector(`[data-agent="${a}"]`);
+    row.querySelector('.usage-fill').style.width = `${(n(a) / max) * 100}%`;
+    row.querySelector('.usage-n').textContent = kfmt(n(a));
+  }
+  const last = S.activity[0];
+  usageEl.querySelector('.usage-ticker').textContent = last ? `${time(last.at)} · ${last.who}: ${last.what}` : 'No activity yet.';
 }
 
-function needsYou() {
-  const items = [];
-  for (const t of tickets()) {
-    if (!NEEDS_YOU_T.includes(t.status)) continue;
-    const msg = {
-      'needs-repo': t.repo?.reason || 'Pick which repository this ticket belongs to.',
-      'plan-ready': t.plan?.conflicts?.length ? 'Plan ready, with conflicts to check.' : 'Plan ready for your approval.',
-      'plan-stale': 'New comments arrived after planning.',
-      blocked: t.blocked?.reason || 'Raphael is waiting for you.',
-      dirty: `${t.repo?.name} has uncommitted changes.`,
-      error: t.error || 'Something failed.',
-      'ship-failed': t.shipError || 'Push or PR failed.'
-    }[t.status];
-    items.push(el('div', { class: t.status === 'blocked' ? 'callout' : 'card' },
-      el('span', { class: 'title small', style: 'font-weight:600;color:var(--yellow)' }, `${STATUS[t.status][0]} · ${t.key}`),
-      el('span', {}, msg),
-      el('div', { class: 'actions' }, btn(['blocked', 'dirty', 'ship-failed'].includes(t.status) ? 'Open in Development' : 'Open ticket', () => go(['blocked', 'dirty', 'ship-failed'].includes(t.status) ? 'dev' : 'tickets', { ticket: t.key }), 'sm outline'))));
-  }
-  for (const r of reviews().filter(reviewNeedsYou)) {
-    items.push(el('div', { class: 'card' },
-      el('span', { class: 'small', style: 'font-weight:600;color:var(--orange-text)' }, `${REVIEW_STATUS[r.status][0]} · ${r.repo} #${r.number}`),
-      el('span', {}, r.title),
-      el('div', { class: 'actions' }, btn('Open in PR Review', () => go('review', { review: r.id }), 'sm outline'))));
-  }
-  return items.length ? items : [el('p', { class: 'empty' }, 'Nothing needs you right now.')];
+const myPRs = () => Object.values(S.myPRs || {}).sort((a, b) => String(b.updated).localeCompare(String(a.updated)));
+const short = (repo, n) => `${repo.split('/')[1]} #${n}`;
+
+function myPRItem(p, conflictView) {
+  const fixing = p.status === 'fixing';
+  return el('div', { class: 'hub-item' },
+    el('span', { class: 'top' }, el('button', { class: 'key linkish', onClick: () => act(api.openLink(p.url)) }, short(p.repo, p.number)), badge(MYPR_STATUS, p.status)),
+    el('span', { class: 'title' }, p.title),
+    el('span', { class: 'small muted mono' }, `${p.branch || '?'} → ${p.base || '?'}`),
+    !conflictView && p.waitingCount ? el('span', { class: 'small' }, `${p.waitingCount} open review thread${p.waitingCount > 1 ? 's' : ''}${p.todo?.length ? `, ${p.todo.length} new` : ''}`) : null,
+    fixing ? el('span', { class: 'small', style: 'color:var(--orange-text)' }, `${p.task}…`) : null,
+    p.error && ['needs-you', 'error'].includes(p.status) ? el('span', { class: 'small', style: 'color:var(--yellow)' }, p.error) : null,
+    p.result?.summary && p.status === 'pushed' ? el('span', { class: 'small muted' }, p.result.summary) : null,
+    p.result?.skipped?.length && !conflictView ? el('details', { class: 'small' }, el('summary', {}, `${p.result.skipped.length} comment(s) skipped`), list(p.result.skipped.map((x) => x.reason))) : null,
+    fixing ? null : el('div', { class: 'actions' },
+      conflictView || p.conflict ? btn('Fix conflicts', () => act(api.fixConflicts(p.id), 'Raphael is resolving the conflicts'), 'sm outline') : null,
+      !conflictView && p.todo?.length ? btn('Fix comments', () => act(api.fixComments(p.id), 'Raphael is on the comments'), 'sm outline') : null));
 }
 
-function renderHub() {
+// Review actions live here now that the PR Review tab is gone.
+function reviewItem(r) {
+  const findings = [...(r.inline || []), ...(r.general || [])];
+  return el('div', { class: 'hub-item' },
+    el('span', { class: 'top' }, el('button', { class: 'key linkish', onClick: () => act(api.openLink(r.url)) }, short(r.repo, r.number)), badge(REVIEW_STATUS, r.status)),
+    el('span', { class: 'title' }, r.title), el('span', { class: 'small muted' }, r.author),
+    r.error ? el('span', { class: 'small', style: 'color:var(--red)' }, r.error) : null,
+    findings.length ? el('details', { class: 'small' }, el('summary', {}, `${findings.length} finding${findings.length > 1 ? 's' : ''}${r.posted ? ', posted' : ''}`),
+      findings.map((f) => el('div', { class: 'finding' }, el('span', { class: 'small muted mono' }, `${f.path}${f.line ? `:${f.line}` : ''}`), el('div', { class: 'pre' }, f.body.replace(/^\*\*(Possible bug|Issue)\.\*\* /, ''))))) : null,
+    r.status === 'reviewing' ? null : el('div', { class: 'actions' },
+      r.status === 'has-findings' && !r.posted ? btn('Post', () => act(api.postReview(r.id), 'Comments posted'), 'sm outline') : null,
+      r.status === 'clean' ? btn('Approve', () => act(api.approvePR(r.id), 'Approved'), 'sm good') : null,
+      btn('Review again', () => act(api.rerunReview(r.id), 'Reviewing again'), 'sm')));
+}
+
+function fillHub() {
+  updateUsage();
   const lf = S.lastFetch || {};
-  return [
-    el('div', { class: 'head' },
-      el('div', {}, el('h1', {}, 'Command Center'), el('p', { class: 'sub' }, 'Both pipelines report to the globe. Packets show work moving between skills and agents.')),
-      el('div', { class: 'actions' },
-        el('span', { class: 'chip' }, `Jira every ${S.settings.pollMinutes} min${lf.jira ? ` · last ${time(lf.jira)}` : ''}`),
-        el('span', { class: 'chip' }, `GitHub · review-requested:@me${lf.github ? ` · last ${time(lf.github)}` : ''}`),
-        btn('Fetch now', async () => { await act(api.fetchTickets()); await act(api.syncReviews()); }, 'outline'))),
-    el('div', { class: 'row' },
-      el('section', { class: 'panel globe-panel', 'aria-label': 'Workflow globe' },
-        tokenBar(), globeCanvas,
-        el('div', { class: 'legend' },
-          el('span', {}, el('span', { class: 'dot', style: 'background:#FF7300' }), 'Working'),
-          el('span', {}, el('span', { class: 'dot', style: 'border:2px dashed #FFD27A' }), 'Blocked, needs you'),
-          el('span', {}, el('span', { class: 'dot', style: 'background:#4A3D33' }), 'Idle'),
-          el('span', {}, el('span', { class: 'dot', style: 'width:6px;height:6px;background:#FFDC78' }), 'Packet in flight'))),
-      el('aside', { class: 'side' },
-        el('section', { class: 'panel' }, el('h2', {}, 'Needs you'), needsYou()),
-        el('section', { class: 'panel' }, el('h2', {}, 'Live activity'),
-          S.activity.length ? S.activity.slice(0, 14).map((a) => el('div', { class: 'feed-item' }, el('time', {}, time(a.at)),
-            el('div', {}, el('div', { class: 'who' }, a.who), el('div', {}, a.what)))) : el('p', { class: 'empty' }, 'No activity yet.'))))
-  ];
+  const mine = myPRs();
+  hub.wip.extra.replaceChildren(btn('Check', () => act(api.syncMyPRs(), 'Checked'), 'sm'));
+  hub.wip.body.replaceChildren(...(mine.length ? mine.map((p) => myPRItem(p, false)) : [el('p', { class: 'empty' }, 'No open PRs of yours.')]));
+  const conflicts = mine.filter((p) => p.conflict || (p.status === 'fixing' && /conflict/i.test(p.task || '')));
+  hub.conflicts.body.replaceChildren(...(conflicts.length ? conflicts.map((p) => myPRItem(p, true)) : [el('p', { class: 'empty' }, 'No merge conflicts.')]));
+  const ts = tickets();
+  hub.tickets.extra.replaceChildren(el('span', { class: 'small muted' }, lf.jira ? `checked ${time(lf.jira)}` : ''), btn('Fetch', () => act(api.fetchTickets(), 'Fetched'), 'sm'));
+  hub.tickets.body.replaceChildren(...(ts.length ? ts.map((t) => el('button', { class: 'hub-item clickable', onClick: () => go(['new', 'needs-repo', 'planning', 'plan-ready', 'plan-stale'].includes(t.status) ? 'tickets' : 'dev', { ticket: t.key }) },
+    el('span', { class: 'top' }, el('span', { class: 'key' }, t.key), badge(STATUS, t.status)), el('span', { class: 'title' }, t.summary)))
+    : [el('p', { class: 'empty' }, 'No tickets in the query.')]));
+  const rs = reviews();
+  hub.review.extra.replaceChildren(btn('Check', () => act(api.syncReviews(), 'Checked'), 'sm'));
+  hub.review.body.replaceChildren(...(rs.length ? rs.map(reviewItem) : [el('p', { class: 'empty' }, 'No PRs waiting on your review.')]));
 }
 
 // ---------- Tickets ----------
@@ -269,7 +298,7 @@ function devBody(t) {
   if (['done', 'shipped', 'shipping', 'ship-failed'].includes(t.status)) {
     const shipped = t.status === 'shipped';
     parts.push(el('section', { class: 'panel' },
-      el('h2', {}, shipped ? `Pull request #${t.prNumber} is open` : t.status === 'shipping' ? 'Pushing and opening the PR' : 'Implementation finished'),
+      el('h2', {}, shipped ? `Done. Pull request #${t.prNumber} is open` : t.status === 'shipping' ? 'Pushing and opening the PR' : 'Implementation finished'),
       shipped ? el('div', { class: 'actions' }, btn('Open pull request', () => act(api.openLink(t.prUrl)), 'primary'),
         el('span', { class: 'small muted mono' }, `${t.key} → ${S.settings.baseBranch}${t.pushedSha ? ` · ${t.pushedSha.slice(0, 7)}` : ''}`)) : null,
       t.status === 'done' ? el('div', { class: 'actions' }, btn('Commit, push and open PR', () => act(api.ship(t.key), 'Pushing'), 'primary')) : null,
@@ -323,44 +352,6 @@ function renderDev() {
   ];
 }
 
-// ---------- PR Review ----------
-function renderReview() {
-  const all = reviews();
-  if (!selReview || !S.reviews[selReview]) selReview = all[0]?.id || null;
-  const r = selReview ? S.reviews[selReview] : null;
-  const findings = r ? [...(r.inline || []), ...(r.general || [])] : [];
-  return [
-    el('div', { class: 'head' },
-      el('div', {}, el('h1', {}, 'PR Review'), el('p', { class: 'sub' }, `Veronica reviews PRs where you're the requested reviewer. She comments or approves, never requests changes. Posting: ${S.settings.veronicaPostMode === 'auto' ? 'automatic' : 'you check first'}.`)),
-      el('div', { class: 'actions' }, el('span', { class: 'code' }, `is:open is:pr review-requested:@me org:${S.org}`), btn('Check now', () => act(api.syncReviews(), 'Checked'), 'outline'))),
-    el('div', { class: 'row' },
-      el('section', { class: 'panel list', style: 'flex:1 1 320px', 'aria-label': 'Assigned pull requests' },
-        all.length ? all.map((x) => el('button', { class: 'list-item', 'aria-current': String(x.id === selReview), onClick: () => { selReview = x.id; render(); } },
-          el('span', { class: 'top' }, el('span', { class: 'key' }, `${x.repo.split('/')[1]} #${x.number}`), badge(REVIEW_STATUS, x.status)),
-          el('span', {}, x.title), el('span', { class: 'small muted' }, `${x.author} · ${x.changedFiles ?? '?'} files`)))
-          : el('p', { class: 'empty' }, 'No PRs are waiting on your review.')),
-      r ? el('section', { class: 'panel', style: 'flex:2 1 520px', 'aria-label': 'Review detail' },
-        el('div', { style: 'display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap' },
-          el('button', { class: 'key', style: 'background:none;border:0;padding:0;cursor:pointer;text-decoration:underline', onClick: () => act(api.openLink(r.url)) }, `${r.repo} #${r.number}`), badge(REVIEW_STATUS, r.status)),
-        el('h2', {}, r.title),
-        el('span', { class: 'small muted' }, r.reviewedSha ? `Reviewed at ${r.reviewedSha.slice(0, 7)}. Re-reviews only when new commits land.` : 'Not reviewed yet.'),
-        r.error ? el('div', { class: 'callout' }, el('span', { class: 'title' }, 'Error'), el('span', {}, r.error)) : null,
-        r.summary ? el('p', {}, r.summary) : null,
-        findings.length ? [el('span', { class: 'label' }, r.posted ? 'Findings · posted as comments' : 'Findings · will post as comments on these lines'),
-          findings.map((f) => el('div', { class: 'finding' },
-            el('span', {}, el('span', { class: f.severity === 'bug' ? 'sev-bug' : 'sev-issue' }, f.severity === 'bug' ? 'Possible bug' : 'Issue'), '  ', el('span', { class: 'small muted mono' }, `${f.path}${f.line ? `:${f.line}` : ''}`), (r.general || []).includes(f) ? el('span', { class: 'small muted' }, ' (in summary: line not in diff)') : null),
-            el('div', { class: 'pre' }, f.body.replace(/^\*\*(Possible bug|Issue)\.\*\* /, ''))))]
-          : r.status === 'clean' ? el('div', { class: 'card' }, 'No bugs or issues found against the diff or the senior lessons.') : null,
-        el('div', { class: 'actions' },
-          r.status === 'has-findings' && !r.posted ? btn(`Post ${findings.length} comment${findings.length > 1 ? 's' : ''}`, () => act(api.postReview(r.id), 'Comments posted'), 'primary') : null,
-          btn('Approve', () => act(api.approvePR(r.id), 'Approved'), 'good', { disabled: r.status !== 'clean' }),
-          btn('Review again', () => act(api.rerunReview(r.id), 'Reviewing again'), 'sm')),
-        el('span', { class: 'small muted' }, r.status === 'clean' ? 'Approval goes out under your name, so it waits for this click unless gated auto-approve is on.' : 'Approve unlocks only when there are no findings.'),
-        el('p', { class: 'small muted', style: 'border-top:1px solid var(--line-2);padding-top:12px' }, 'Request changes is off by design. FANG only sends COMMENT or APPROVE.'))
-        : el('section', { class: 'panel', style: 'flex:2 1 520px' }, el('p', { class: 'empty' }, 'Select a pull request.')))
-  ];
-}
-
 // ---------- Settings ----------
 function renderSettings() {
   const d = settingsDraft || (settingsDraft = JSON.parse(JSON.stringify(S.settings)));
@@ -407,6 +398,8 @@ function renderSettings() {
         field('Base branch', el('input', { value: d.baseBranch, onInput: bind('baseBranch') })),
         el('label', { class: 'radio' }, el('input', { type: 'checkbox', checked: d.autoShip, onChange: bind('autoShip') }), 'After implementation, commit, push the GEEK-##### branch and open a PR into the base branch'),
         el('label', { class: 'radio' }, el('input', { type: 'checkbox', checked: d.prDraft, onChange: bind('prDraft') }), 'Open the PR as a draft'),
+        el('label', { class: 'radio' }, el('input', { type: 'checkbox', checked: d.autoFixConflicts, onChange: bind('autoFixConflicts') }), 'Fix merge conflicts on my PRs automatically (merge the base in, push only my PR branch)'),
+        el('label', { class: 'radio' }, el('input', { type: 'checkbox', checked: d.autoFixComments, onChange: bind('autoFixComments') }), 'Fix verified review comments on my PRs automatically (push only my PR branch)'),
         field('Brief folder', el('input', { value: d.briefDir, onInput: bind('briefDir') }))),
       el('section', { class: 'panel' },
         el('h2', {}, 'Safety guards'),
@@ -428,8 +421,16 @@ function renderSettings() {
 function render() {
   if (!S) return;
   renderTabs();
-  const views = { hub: renderHub, tickets: renderTickets, dev: renderDev, review: renderReview, settings: renderSettings };
-  const scroll = $view.scrollTop;
+  $view.className = view === 'hub' ? 'hub' : '';
+  if (view === 'hub') {
+    if ($view.dataset.view !== 'hub') $view.replaceChildren(...hubShell);
+    $view.dataset.view = 'hub';
+    fillHub();
+    return;
+  }
+  const views = { tickets: renderTickets, dev: renderDev, settings: renderSettings };
+  const scroll = $view.dataset.view === view ? $view.scrollTop : 0;
+  $view.dataset.view = view;
   $view.replaceChildren(...views[view]().flat().filter(Boolean));
   $view.scrollTop = scroll;
 }
@@ -441,5 +442,13 @@ api.onState((s) => {
   if (view === 'settings' || typing) { renderTabs(); return; }
   render();
 });
-api.onSignal((sig) => globe.signal(sig));
+const liveTimers = {};
+api.onSignal((sig) => {
+  globe.signal(sig);
+  const row = usageEl.querySelector(`[data-agent="${sig.agent}"]`);
+  if (!row || sig.type !== 'work') return;
+  row.classList.add('live');
+  clearTimeout(liveTimers[sig.agent]);
+  liveTimers[sig.agent] = setTimeout(() => row.classList.remove('live'), 8000);
+});
 api.state().then((r) => { if (r.ok) { S = r.data; render(); } });

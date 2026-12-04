@@ -7,6 +7,7 @@ const { Store } = require('./src/store');
 const { scanAndFetch } = require('./src/repos');
 const { Pipeline } = require('./src/pipeline');
 const { Veronica } = require('./src/veronica');
+const { MyPRs } = require('./src/myprs');
 
 let win;
 let env = {};
@@ -14,6 +15,7 @@ let settings;
 let store;
 let pipeline;
 let veronica;
+let myprs;
 let timers = [];
 
 function getEnv() { return env; }
@@ -24,6 +26,7 @@ function snapshot() {
   return {
     tickets: store.state.tickets,
     reviews: store.state.reviews,
+    myPRs: store.state.myPRs,
     repos: store.state.repos,
     activity: store.state.activity.slice(0, 60),
     tokens: store.state.tokens,
@@ -38,7 +41,7 @@ function snapshot() {
 let pushTimer = null;
 function pushState() {
   clearTimeout(pushTimer);
-  pushTimer = setTimeout(() => { if (win && !win.isDestroyed()) win.webContents.send('fang:state', snapshot()); }, 120);
+  pushTimer = setTimeout(() => { if (win && !win.isDestroyed()) win.webContents.send('fang:state', snapshot()); }, 250);
 }
 
 async function safely(label, fn) {
@@ -54,6 +57,7 @@ function schedule() {
   const ms = getSettings().pollMinutes * 60 * 1000;
   timers.push(setInterval(() => safely('Jira', () => pipeline.sync()), ms));
   timers.push(setInterval(() => safely('GitHub', () => veronica.sync()), ms));
+  timers.push(setInterval(() => safely('GitHub', () => myprs.sync()), ms));
 }
 
 function createWindow() {
@@ -62,6 +66,7 @@ function createWindow() {
     height: 960,
     minWidth: 960,
     minHeight: 640,
+    fullscreen: true,
     backgroundColor: '#0E0B09',
     title: 'FANG',
     webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, nodeIntegration: false, sandbox: true }
@@ -84,6 +89,7 @@ app.whenReady().then(() => {
   store = new Store(path.join(userDir, 'state.json'));
   pipeline = new Pipeline({ store, getSettings, getEnv });
   veronica = new Veronica({ store, getSettings, getEnv });
+  myprs = new MyPRs({ store, getSettings, getEnv, pipeline });
 
   store.on('state', pushState);
   store.on('signal', (sig) => { if (win && !win.isDestroyed()) win.webContents.send('fang:signal', sig); });
@@ -122,6 +128,10 @@ app.whenReady().then(() => {
   handle('reviews:post', (id) => veronica.post(id));
   handle('reviews:approve', (id) => veronica.approve(id));
 
+  handle('myprs:sync', () => myprs.sync());
+  handle('myprs:fixConflicts', (id) => { myprs.fixConflicts(id).catch(() => {}); return true; });
+  handle('myprs:fixComments', (id) => { myprs.fixComments(id).catch(() => {}); return true; });
+
   // Only files FANG wrote (briefs, PR descriptions) can be opened or copied.
   const inBriefDir = (p) => {
     const rel = path.relative(path.resolve(getSettings().briefDir), path.resolve(p));
@@ -146,6 +156,7 @@ app.whenReady().then(() => {
     pushState();
     safely('Jira', () => pipeline.sync());
     safely('GitHub', () => veronica.sync());
+    safely('GitHub', () => myprs.sync());
   });
 });
 

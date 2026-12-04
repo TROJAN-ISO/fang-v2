@@ -50,6 +50,8 @@ const DEFAULT_SETTINGS = {
   briefDir: path.join(os.homedir(), 'Downloads', 'sprint'),
   veronicaPostMode: 'check', // 'check' = you post with one click, 'auto' = posts when done
   approveMode: 'click', // 'click' or 'auto' (gated: no findings, small diff, CI passing)
+  autoFixConflicts: true, // merge the PR's base into your PR branch, Raphael resolves, FANG pushes that branch only
+  autoFixComments: true, // Raphael verifies and fixes open review comments on your PRs, FANG pushes that branch only
   autoApproveMaxLines: 200,
   reviewSignature: '_Reviewed with Veronica (AI-assisted)_',
   testCommands: {}, // { repoName: ["npm test", ...] }

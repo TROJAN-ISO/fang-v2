@@ -41,6 +41,18 @@ process.stdin.on('end', () => {
     const dest = prompt.match(/Save the description to: (.+)/)[1].trim();
     fs.writeFileSync(dest, '# Ticket\n[x](y)\n\n# Description\nd\n\n# Changes made\n- `hello.txt` new\n');
     json = null;
+  } else if (/Resolve the merge conflicts/.test(prompt)) {
+    // Keep both sides: drop the marker lines only.
+    for (const f of prompt.match(/^- (\S+)$/gm).map((l) => l.slice(2))) {
+      const p = path.join(process.cwd(), f);
+      if (!fs.existsSync(p)) continue;
+      fs.writeFileSync(p, fs.readFileSync(p, 'utf8').split('\n').filter((l) => !/^(<{7}|={7}|>{7})/.test(l)).join('\n'));
+    }
+    if (process.env.FAKE_SLOPPY) fs.writeFileSync(path.join(process.cwd(), 'README.md'), 'rewritten\n');
+    json = { status: 'done', summary: 'Kept both sides', addressed: [], skipped: [], testsRun: [], testsSkipped: ['none allowlisted'] };
+  } else if (/Address the open review comments/.test(prompt)) {
+    fs.writeFileSync(path.join(process.cwd(), 'app.txt'), 'fixed per review\n');
+    json = { status: 'done', summary: 'Renamed per review', addressed: [{ thread: 'T1', summary: 'renamed' }], skipped: [], testsRun: [], testsSkipped: [] };
   } else if (/Review pull request/.test(prompt)) {
     json = process.env.FAKE_CLEAN ? { summary: 'Fine.', findings: [] } : { summary: 'One bug.', findings: [{ path: 'src/a.js', line: 2, severity: 'bug', body: 'Null check missing.' }, { path: 'src/a.js', line: 99, severity: 'issue', body: 'Not in diff.' }] };
   }

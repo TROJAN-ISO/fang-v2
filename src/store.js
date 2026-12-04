@@ -13,7 +13,7 @@ class Store extends EventEmitter {
   constructor(file) {
     super();
     this.file = file;
-    this.state = { tickets: {}, reviews: {}, repos: [], activity: [], tokens: { day: today(), byAgent: {} }, lastFetch: {} };
+    this.state = { tickets: {}, reviews: {}, myPRs: {}, repos: [], activity: [], tokens: { day: today(), byAgent: {} }, lastFetch: {} };
     if (fs.existsSync(file)) {
       try { Object.assign(this.state, JSON.parse(fs.readFileSync(file, 'utf8'))); } catch (_) { /* start fresh */ }
     }
@@ -23,6 +23,9 @@ class Store extends EventEmitter {
         t.status = 'error';
         t.error = 'FANG closed while this was running. Retry it.';
       }
+    }
+    for (const p of Object.values(this.state.myPRs || {})) {
+      if (p.status === 'fixing') Object.assign(p, { status: 'error', error: 'FANG closed while this was running. Retry it.' });
     }
     this.timer = null;
   }
@@ -52,6 +55,13 @@ class Store extends EventEmitter {
     this.state.reviews[id] = { ...cur, ...patch, updatedAt: Date.now() };
     this.changed();
     return this.state.reviews[id];
+  }
+
+  updateMyPR(id, patch) {
+    const cur = this.state.myPRs[id] || { id };
+    this.state.myPRs[id] = { ...cur, ...patch, updatedAt: Date.now() };
+    this.changed();
+    return this.state.myPRs[id];
   }
 
   // who: station name on the globe; what: one plain sentence.

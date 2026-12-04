@@ -67,6 +67,41 @@ class GitHub {
     });
   }
 
+  // Your own open PRs in the org.
+  async myPRs() {
+    const q = encodeURIComponent(`is:open is:pr author:@me org:${this.org}`);
+    const r = await this.req(`/search/issues?q=${q}&per_page=50&sort=updated`);
+    return (r.items || []).map((i) => {
+      const repo = i.repository_url.split('/repos/')[1];
+      return { id: `${repo}#${i.number}`, repo, number: i.number, title: i.title, url: i.html_url, updated: i.updated_at, draft: Boolean(i.draft) };
+    });
+  }
+
+  async me() {
+    if (!this.login) this.login = (await this.req('/user')).login;
+    return this.login;
+  }
+
+  async graphql(query, variables) {
+    const r = await this.req('/graphql', { method: 'POST', body: { query, variables } });
+    if (r.errors?.length) throw new Error(`GitHub GraphQL: ${r.errors[0].message}`);
+    return r.data;
+  }
+
+  // Review threads nobody has resolved yet, oldest comment first.
+  async openThreads(repo, n) {
+    const [owner, name] = repo.split('/');
+    const d = await this.graphql(`query($o:String!,$r:String!,$n:Int!){repository(owner:$o,name:$r){pullRequest(number:$n){reviewThreads(first:100){nodes{
+      id isResolved isOutdated path line comments(first:30){nodes{databaseId author{login} body createdAt url}}}}}}}`, { o: owner, r: name, n });
+    return (d.repository?.pullRequest?.reviewThreads?.nodes || []).filter((t) => !t.isResolved).map((t) => ({
+      id: t.id, path: t.path, line: t.line, outdated: t.isOutdated,
+      comments: t.comments.nodes.map((c) => ({ id: c.databaseId, author: c.author?.login || 'ghost', body: c.body, at: c.createdAt, url: c.url }))
+    }));
+  }
+
+  // Inline review comments already on a PR, so a reviewer doesn't repeat them.
+  async reviewComments(repo, n) { return this.req(`/repos/${repo}/pulls/${n}/comments?per_page=100`); }
+
   async pr(repo, n) { return this.req(`/repos/${repo}/pulls/${n}`); }
 
   async files(repo, n) {

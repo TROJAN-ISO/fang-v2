@@ -4,6 +4,8 @@ const os = require('os');
 const path = require('path');
 const { GitHub, commentableLines, numberedPatch } = require('./github');
 const { runClaude } = require('./claude');
+const { Jira } = require('./jira');
+const { git } = require('./git');
 const P = require('./prompts');
 
 // Review statuses: reviewing → has-findings | clean → commented | approved; error.
@@ -35,7 +37,7 @@ class Veronica {
       const full = await gh.pr(p.repo, p.number);
       const prev = this.store.state.reviews[p.id];
       const sha = full.head?.sha;
-      this.store.updateReview(p.id, { ...p, assigned: true, headSha: sha, additions: full.additions, deletions: full.deletions, changedFiles: full.changed_files });
+      this.store.updateReview(p.id, { ...p, assigned: true, headSha: sha, headRef: full.head?.ref, baseRef: full.base?.ref, body: full.body || '', additions: full.additions, deletions: full.deletions, changedFiles: full.changed_files });
       // Re-review only when new commits land.
       if (prev && prev.reviewedSha === sha && prev.status !== 'error') continue;
       queued++;
@@ -67,9 +69,10 @@ class Veronica {
       const diffPath = path.join(this.dir, `${r.repo.replace('/', '_')}_${r.number}.diff`);
       fs.writeFileSync(diffPath, diff);
       const local = this.findLocalRepo(r.repo);
+      const contextPath = await this.writeContext(r, files, local);
       const res = await runClaude({
         bin: this.getEnv().CLAUDE_BIN, cwd: local ? local.path : this.dir, model: s.model || undefined,
-        prompt: P.reviewPrompt(r, diffPath), agent: s.reviewer,
+        prompt: P.reviewPrompt(r, diffPath, contextPath), agent: s.reviewer,
         tools: 'Read,Grep,Glob,Skill',
         addDirs: [this.dir],
         guard: { profile: 'review', writeRoots: [] },
@@ -95,6 +98,49 @@ class Veronica {
     } finally {
       this.busy.delete(id);
     }
+  }
+
+  // What a reviewer needs beyond the diff: why the PR exists (description and the
+  // Jira ticket), what others already said, and the full new version of each file.
+  // Every part is best effort; a missing piece never stops the review.
+  async writeContext(r, files, local) {
+    const base = path.join(this.dir, `${r.repo.replace('/', '_')}_${r.number}`);
+    const out = [`# ${r.repo} #${r.number}: ${r.title}`, '', `Author: ${r.author} | ${r.headRef || '?'} → ${r.baseRef || '?'}`, '', '## PR description', r.body || '(empty)'];
+    const key = (`${r.title} ${r.headRef || ''}`.match(/GEEK-\d+/) || [])[0];
+    if (key) {
+      try {
+        const jira = new Jira(this.getEnv());
+        const issue = await jira.issue(key);
+        out.push('', '## Jira ticket', P.ticketPackage({ ...issue, comments: await jira.comments(key) }));
+      } catch (_) { /* no Jira access */ }
+    }
+    try {
+      const existing = await this.gh().reviewComments(r.repo, r.number);
+      if (existing.length) out.push('', '## Comments already on the PR', ...existing.map((c) => `- ${c.user?.login} on ${c.path}:${c.line || c.original_line || '?'}: ${String(c.body).slice(0, 400)}`));
+    } catch (_) { /* none */ }
+    if (local && r.headRef) {
+      const saved = [];
+      try {
+        await git(local.path, ['fetch', 'origin', r.headRef]);
+        const dir = `${base}_files`;
+        fs.rmSync(dir, { recursive: true, force: true });
+        for (const f of files.filter((x) => x.status !== 'removed').slice(0, 40)) {
+          try {
+            const text = await git(local.path, ['show', `origin/${r.headRef}:${f.filename}`]);
+            if (text.length > 300000) continue;
+            const dest = path.join(dir, f.filename);
+            if (!dest.startsWith(dir + path.sep)) continue;
+            fs.mkdirSync(path.dirname(dest), { recursive: true });
+            fs.writeFileSync(dest, text);
+            saved.push(dest);
+          } catch (_) { /* binary or missing */ }
+        }
+      } catch (_) { /* fetch failed */ }
+      if (saved.length) out.push('', '## Full new version of each changed file', ...saved.map((x) => `- ${x}`));
+    }
+    const file = `${base}_context.md`;
+    fs.writeFileSync(file, out.join('\n'));
+    return file;
   }
 
   signature() {

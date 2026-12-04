@@ -71,20 +71,49 @@ main { flex: 1; overflow: auto; padding: 28px 32px; display: flex; flex-directio
 .card { background: var(--panel-2); border: 1px solid var(--line); border-radius: 10px; padding: 12px 14px; display: flex; flex-direction: column; gap: 6px; }
 .empty { color: var(--muted); padding: 16px 0; }
 
-/* Command Center */
-.globe-panel { position: relative; flex: 4 1 640px; padding: 16px; gap: 12px; }
-#globe { width: 100%; height: 680px; display: block; }
-.token-bar { position: absolute; top: 16px; left: 16px; right: 16px; margin: 0 auto; width: fit-content; max-width: calc(100% - 32px); z-index: 1; display: flex; flex-wrap: wrap; justify-content: center; align-items: center; gap: 12px; min-height: 32px; padding: 4px 12px; background: var(--panel-2); border: 1px solid var(--line); border-radius: 999px; font-size: 12px; color: var(--muted); }
-.token-bar strong { color: var(--text); }
-.token-bar .total { font-family: var(--mono); color: var(--orange-text); }
-.split { display: flex; width: 96px; height: 6px; border-radius: 3px; overflow: hidden; background: var(--line); }
-.legend { display: flex; flex-wrap: wrap; gap: 18px; font-size: 12px; color: var(--muted); padding: 0 4px; }
-.legend span { display: flex; align-items: center; gap: 6px; }
-.dot { width: 10px; height: 10px; border-radius: 50%; display: inline-block; }
-.side { flex: 1 1 300px; display: flex; flex-direction: column; gap: 16px; min-width: 0; }
-.feed-item { display: flex; gap: 10px; padding: 8px 0; border-bottom: 1px solid var(--line-2); }
-.feed-item time { flex: 0 0 64px; white-space: nowrap; font: 12px var(--mono); color: var(--muted); }
-.feed-item .who { font-size: 12px; font-weight: 600; color: var(--orange-text); }
+/* Command Center: full-screen grid */
+main.hub {
+  padding: 0; gap: 0; overflow: hidden; display: grid;
+  grid-template-columns: minmax(0, 17fr) minmax(0, 33fr) minmax(0, 33fr) minmax(0, 17fr);
+  grid-template-rows: minmax(150px, 21%) minmax(0, 1fr) minmax(180px, 24%);
+  grid-template-areas: "wip usage usage review" "wip globe globe review" "wip tickets conflicts review";
+}
+.hub-panel { --accent: var(--orange); min-width: 0; min-height: 0; display: flex; flex-direction: column; gap: 8px; padding: 14px 16px; background: var(--panel); border: 1px solid var(--line); border-top: 3px solid var(--accent); }
+.hub-panel h2 { color: var(--accent); font-size: 15px; }
+.hub-panel-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+.hub-wip { grid-area: wip; --accent: #A07BFF; }
+.hub-usage { grid-area: usage; --accent: #E0A8F0; }
+.hub-review { grid-area: review; --accent: #6E9BFF; }
+.hub-tickets { grid-area: tickets; --accent: #FDBD5A; }
+.hub-conflicts { grid-area: conflicts; --accent: #FF914D; }
+.hub-globe { grid-area: globe; min-height: 0; position: relative; }
+/* Out of layout flow: the canvas's pixel size can never push the grid, so the globe stays centered. */
+main.hub #globe { position: absolute; inset: 0; width: 100%; height: 100%; }
+.hub-scroll { flex: 1; min-height: 0; overflow: auto; display: flex; flex-direction: column; gap: 6px; }
+.hub-item { width: 100%; display: flex; flex-direction: column; gap: 4px; padding: 10px 12px; border: 1px solid var(--line-2); border-radius: 10px; background: var(--panel-2); text-align: left; }
+.hub-item .top { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+.hub-item .title { overflow-wrap: anywhere; }
+.hub-item.clickable { cursor: pointer; }
+.hub-item.clickable:hover { border-color: #3A2C22; }
+.linkish { background: none; border: 0; padding: 0; cursor: pointer; text-decoration: underline; }
+
+.usage-total { color: var(--orange-text); }
+.usage-bars { flex: 1; min-height: 0; display: flex; flex-direction: column; justify-content: center; gap: 8px; }
+.usage-row { display: grid; grid-template-columns: 80px 1fr 64px; align-items: center; gap: 12px; font-size: 13px; }
+.usage-n { text-align: right; color: var(--soft); }
+.usage-track { height: 10px; border-radius: 5px; background: var(--line); overflow: hidden; }
+.usage-fill { display: block; height: 100%; width: 0; border-radius: 5px; transition: width 0.9s cubic-bezier(.2,.8,.2,1);
+  background: repeating-linear-gradient(-45deg, var(--c), var(--c) 8px, color-mix(in srgb, var(--c) 70%, black) 8px, color-mix(in srgb, var(--c) 70%, black) 16px);
+  background-size: 22.6px 22.6px; }
+.usage-row.live .usage-fill { animation: usage-flow 0.8s linear infinite; box-shadow: 0 0 10px var(--c); }
+.usage-ticker { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+@keyframes usage-flow { to { background-position: 22.6px 0; } }
+
+@media (max-width: 1100px) {
+  main.hub { overflow: auto; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); grid-template-rows: auto 520px auto auto; grid-template-areas: "usage usage" "globe globe" "tickets conflicts" "wip review"; }
+  .hub-panel { min-height: 220px; }
+}
+@media (prefers-reduced-motion: reduce) { .usage-fill { transition: none; } .usage-row.live .usage-fill { animation: none; } }
 
 /* Lists */
 .list { padding: 8px; gap: 4px; }

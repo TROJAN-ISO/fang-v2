@@ -78,6 +78,10 @@ class Jira {
     return issues.map((i) => this.normalize(i));
   }
 
+  async issue(key) {
+    return this.normalize(await this.req(`/rest/api/3/issue/${encodeURIComponent(key)}?fields=summary,description,labels,components,status,issuetype,priority,reporter,updated`));
+  }
+
   normalize(issue) {
     const f = issue.fields || {};
     return {

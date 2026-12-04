@@ -18,6 +18,10 @@ function commitMessage(key, summary, max = MAX_COMMIT_LEN) {
   return prefix + cut.replace(/[\s.,;:!?-]+$/, '') + '...';
 }
 const SAFE_REF = /^[A-Za-z0-9._\/-]+$/;
+// Never checked out for work, merged into, committed on or pushed by FANG.
+const PROTECTED = /^(main|master|develop|staging|production|prod)$/i;
+// A PR head branch FANG may work on: a plain branch name that isn't protected.
+function workBranch(b) { return SAFE_REF.test(b) && !b.startsWith('-') && !b.includes('..') && !PROTECTED.test(b); }
 
 // FANG's only way to run git. Only the exact commands below get through,
 // whatever calls this. Agents never use it; the hook blocks them from git writes.
@@ -32,22 +36,33 @@ function assertAllowed(args) {
       case 'show-ref': return rest[0] === '--verify' && rest[1] === '--quiet' && rest.length === 3 && SAFE_REF.test(rest[2]);
       case 'branch': return rest.length === 1 && rest[0] === '--show-current';
       case 'checkout':
-        // Switch to an existing ticket branch, or create one from origin/<base>
-        // without tracking, so a later plain `git push` can never land on develop.
-        if (rest.length === 1) return TICKET_RE.test(rest[0]);
-        return rest.length === 4 && rest[0] === '--no-track' && rest[1] === '-b' && TICKET_RE.test(rest[2]) && /^origin\/[A-Za-z0-9._\/-]+$/.test(rest[3]);
+        // Switch to an existing work branch, or create one without tracking: a
+        // ticket branch from origin/<base>, or a PR branch from its own origin copy.
+        if (rest.length === 1) return workBranch(rest[0]);
+        return rest.length === 4 && rest[0] === '--no-track' && rest[1] === '-b' && workBranch(rest[2]) && /^origin\/[A-Za-z0-9._\/-]+$/.test(rest[3])
+          && (TICKET_RE.test(rest[2]) || rest[3] === `origin/${rest[2]}`);
+      // Merging is only ever: catch up with the branch's own remote copy, or bring
+      // origin/<base> in without committing so conflicts can be resolved first.
+      case 'merge':
+        if (rest.length === 1) return rest[0] === '--abort';
+        if (rest.length === 2 && rest[0] === '--ff-only') return /^origin\/[A-Za-z0-9._\/-]+$/.test(rest[1]);
+        return rest.length === 3 && rest[0] === '--no-ff' && rest[1] === '--no-commit' && /^origin\/[A-Za-z0-9._\/-]+$/.test(rest[2]);
+      // Read one file at a ref, e.g. origin/GEEK-12345:src/a.js.
+      case 'show': return rest.length === 1 && /^origin\/[A-Za-z0-9._\/-]+:[^\s]+$/.test(rest[0]) && !rest[0].includes('..');
       // Shipping (FANG only, never agents): stage everything, plain commit, and
       // push the ticket branch to the same-named remote branch. No force, no
       // amend, no other branch.
       case 'add': return rest.length === 1 && rest[0] === '-A';
-      case 'diff': return rest.length === 2 && rest[0] === '--cached' && rest[1] === '--name-only';
+      case 'diff': return (rest.length === 2 && rest[0] === '--cached' && rest[1] === '--name-only')
+        || (rest.length === 1 && rest[0] === '--name-only')
+        || (rest.length === 2 && rest[0] === '--name-only' && rest[1] === '--diff-filter=U');
       // One line, 1–100 characters, so commit-message checks in CI pass.
       case 'commit': return rest.length === 2 && rest[0] === '-m' && rest[1].trim().length > 0 && !rest[1].startsWith('-')
         && rest[1].length <= MAX_COMMIT_LEN && !/[\r\n]/.test(rest[1]);
       case 'push': {
         if (rest.length !== 2 || rest[0] !== 'origin') return false;
-        const m = rest[1].match(/^(GEEK-\d{5}):refs\/heads\/(GEEK-\d{5})$/);
-        return Boolean(m && m[1] === m[2]);
+        const m = rest[1].match(/^([A-Za-z0-9._\/-]+):refs\/heads\/([A-Za-z0-9._\/-]+)$/);
+        return Boolean(m && m[1] === m[2] && workBranch(m[1]));
       }
       default: return false;
     }
@@ -120,9 +135,9 @@ class SecretFilesError extends Error {
   }
 }
 
-// Commit everything on the ticket branch and push only that branch.
+// Commit everything on the work branch and push only that branch.
 async function commitAndPush(repo, key, message) {
-  if (!TICKET_RE.test(key)) throw new Error(`"${key}" isn't a GEEK-##### ticket key.`);
+  if (!workBranch(key)) throw new Error(`FANG never commits on or pushes "${key}".`);
   const cur = await currentBranch(repo);
   if (cur !== key) throw new Error(`The repo is on "${cur}", not ${key}. Nothing was committed or pushed.`);
   const changed = await dirtyFiles(repo);
@@ -137,4 +152,46 @@ async function commitAndPush(repo, key, message) {
   return { committed: changed.length > 0, sha, files: porcelainPaths(changed) };
 }
 
-module.exports = { git, assertAllowed, commitMessage, MAX_COMMIT_LEN, createTicketBranch, dirtyFiles, currentBranch, commitAndPush, DirtyTreeError, SecretFilesError, TICKET_RE };
+// Check out a PR's head branch at exactly what's on GitHub. Local commits that
+// aren't pushed stop it, so FANG never pushes or drops work it didn't make.
+async function checkoutPRBranch(repo, branch) {
+  if (!workBranch(branch)) throw new Error(`FANG doesn't work on "${branch}". It never touches develop or main.`);
+  const dirty = await dirtyFiles(repo);
+  if (dirty.length) throw new DirtyTreeError(dirty);
+  await git(repo, ['fetch', 'origin', '--prune']);
+  let exists = true;
+  try { await git(repo, ['show-ref', '--verify', '--quiet', `refs/heads/${branch}`]); } catch (_) { exists = false; }
+  if (!exists) return git(repo, ['checkout', '--no-track', '-b', branch, `origin/${branch}`]);
+  await git(repo, ['checkout', branch]);
+  try { await git(repo, ['merge', '--ff-only', `origin/${branch}`]); } catch (_) { /* diverged, caught below */ }
+  const [local, remote] = await Promise.all([git(repo, ['rev-parse', 'HEAD']), git(repo, ['rev-parse', `origin/${branch}`])]);
+  if (local.trim() !== remote.trim()) throw new Error(`Your local ${branch} has commits that aren't on GitHub. Push or drop them yourself, then retry.`);
+}
+
+async function conflictedFiles(repo) {
+  return (await git(repo, ['diff', '--name-only', '--diff-filter=U'])).split('\n').filter(Boolean);
+}
+
+// Files changed in the working tree since the merge started (or since HEAD).
+async function changedFiles(repo) {
+  return (await git(repo, ['diff', '--name-only'])).split('\n').filter(Boolean);
+}
+
+async function merging(repo) {
+  try { await git(repo, ['rev-parse', '--verify', '--quiet', 'MERGE_HEAD']); return true; } catch (_) { return false; }
+}
+
+// Bring origin/<base> into the current branch without committing.
+// merging=false means it was already up to date.
+async function startMerge(repo, base) {
+  try { await git(repo, ['merge', '--no-ff', '--no-commit', `origin/${base}`]); } catch (e) {
+    if (!(await merging(repo))) throw e;
+  }
+  return { merging: await merging(repo), conflicts: await conflictedFiles(repo) };
+}
+
+async function abortMerge(repo) {
+  if (await merging(repo)) await git(repo, ['merge', '--abort']);
+}
+
+module.exports = { git, workBranch, PROTECTED, checkoutPRBranch, conflictedFiles, changedFiles, startMerge, abortMerge, assertAllowed, commitMessage, MAX_COMMIT_LEN, createTicketBranch, dirtyFiles, currentBranch, commitAndPush, DirtyTreeError, SecretFilesError, TICKET_RE };
