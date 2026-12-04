@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' https://fonts.googleapis.com; style-src-attr 'unsafe-inline'; font-src https://fonts.gstatic.com; img-src 'self' data:; connect-src 'none'">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>FANG</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Space+Grotesk:wght@500;600;700&family=JetBrains+Mono:wght@400;500&display=swap">
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<nav class="topbar" aria-label="FANG sections">
+  <div class="brand">
+    <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#FF7300" stroke-width="1.6" aria-hidden="true"><circle cx="12" cy="12" r="9"></circle><ellipse cx="12" cy="12" rx="4" ry="9"></ellipse><path d="M3 12h18"></path></svg>
+    <span>FANG</span>
+  </div>
+  <div class="tabs" role="tablist">
+    <button class="tab" data-view="hub">Command Center</button>
+    <button class="tab" data-view="tickets">Tickets</button>
+    <button class="tab" data-view="dev">Development</button>
+    <button class="tab" data-view="review">PR Review</button>
+    <button class="tab" data-view="settings">Settings</button>
+  </div>
+  <div class="guards-pill"><strong>Guards on</strong><span>Agents can't commit or push · FANG pushes GEEK branches only · Prod-touching tests blocked</span></div>
+</nav>
+<main id="view"></main>
+<div id="toast" role="status" aria-live="polite"></div>
+<script src="globe.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

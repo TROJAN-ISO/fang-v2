@@ -1,0 +1,14 @@
+{
+  "name": "fang",
+  "version": "2.0.0",
+  "description": "FANG: Jira-to-code and PR review automation around a1my, Raphael, Veronica and pr-ready",
+  "main": "main.js",
+  "private": true,
+  "scripts": {
+    "start": "electron .",
+    "test": "node --test test/*.test.js"
+  },
+  "devDependencies": {
+    "electron": "33.2.1"
+  }
+}
