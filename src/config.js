@@ -43,6 +43,7 @@ const DEFAULT_SETTINGS = {
   planner: 'a1my',
   implementer: 'raphael',
   reviewer: 'veronica',
+  autoReview: true, // Veronica reviews assigned PRs as they come in; off = wait for your click
   prSkill: 'pr-ready',
   baseBranch: 'develop',
   autoShip: true, // after implementation: commit, push the GEEK branch, open a PR into baseBranch

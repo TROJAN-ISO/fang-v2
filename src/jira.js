@@ -42,7 +42,7 @@ class Jira {
       throw new Error('Jira is not set up. Add JIRA_BASE_URL, JIRA_EMAIL and JIRA_API_TOKEN to .env.');
     }
     this.base = env.JIRA_BASE_URL.replace(/\/+$/, '');
-    this.jql = env.JIRA_JQL || 'project = GEEK AND sprint in openSprints() AND assignee = currentUser() AND statusCategory != Done ORDER BY created ASC';
+    this.jql = env.JIRA_JQL || 'project = GEEK AND assignee = currentUser() AND ((sprint in openSprints() OR sprint = "Ready for Sprint - Team John") AND statusCategory != Done) ORDER BY created ASC';
     this.auth = 'Basic ' + Buffer.from(`${env.JIRA_EMAIL}:${env.JIRA_API_TOKEN}`).toString('base64');
     this.fetch = fetchImpl || fetch;
   }

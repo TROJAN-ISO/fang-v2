@@ -28,7 +28,7 @@ Raphael and the other agents can never commit or push. FANG itself makes one com
 | Key | What it is |
 | --- | --- |
 | `JIRA_BASE_URL`, `JIRA_EMAIL`, `JIRA_API_TOKEN` | Jira Cloud API access |
-| `JIRA_JQL` | The ticket query. Default: active sprint, assigned to you, not done. `.env.example` has alternatives (team John, whole sprint, Ready for Sprint). |
+| `JIRA_JQL` | The ticket query. Default: assigned to you, either in the active sprint and not done, or in the "Ready for Sprint - Team John" sprint. `.env.example` has alternatives (team John, whole sprint, Ready for Sprint). |
 | `GITHUB_TOKEN` | Fine-grained token: geekeeasia repos only, **Pull requests** read/write (reviews and opening PRs), **Contents** read, **Checks** read. The push itself uses your normal git login. |
 | `GITHUB_ORG` | `geekeeasia` |
 | `CLAUDE_BIN` | Only if `claude` isn't on PATH |

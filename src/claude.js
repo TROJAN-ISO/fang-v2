@@ -45,7 +45,7 @@ function summarizeTool(name, input = {}) {
 
 /**
  * Runs `claude -p` with FANG's guard hook and returns the final result.
- * opts: { bin, cwd, prompt, agent, tools, permissionMode, guard, addDirs, resume, model, onEvent, timeoutMs }
+ * opts: { bin, cwd, prompt, agent, tools, allow, disallow, permissionMode, guard, addDirs, resume, model, onEvent, timeoutMs }
  * guard: config object written to a temp file and read by hooks/guard-hook.js
  */
 function runClaude(opts) {
@@ -57,6 +57,9 @@ function runClaude(opts) {
   // The hook runs with Electron's own Node, so FANG works without a separate Node install.
   const nodeCmd = `"${process.execPath}" "${HOOK}"`;
   const settings = {
+    // FANG's agents bring their own workflow (a1my plans from the ticket); the
+    // superpowers plugin only adds tokens and extra skill calls to every run.
+    enabledPlugins: { 'superpowers@claude-plugins-official': false },
     permissions: {
       allow: opts.allow || [],
       deny: ['Bash(git commit *)', 'Bash(git push *)', 'Bash(git reset *)', 'Bash(git clean *)', 'Bash(rm -rf *)', 'WebFetch', 'WebSearch']
@@ -67,10 +70,12 @@ function runClaude(opts) {
   };
   fs.writeFileSync(settingsFile, JSON.stringify(settings, null, 2));
 
-  const args = ['-p', '--output-format', 'stream-json', '--verbose', '--settings', settingsFile];
+  // --strict-mcp-config: no user-level MCP servers (e.g. hexstrike) in FANG runs.
+  const args = ['-p', '--output-format', 'stream-json', '--verbose', '--strict-mcp-config', '--settings', settingsFile];
   if (opts.permissionMode) args.push('--permission-mode', opts.permissionMode);
   if (opts.agent) args.push('--agent', opts.agent);
   if (opts.tools) args.push('--tools', opts.tools);
+  if (opts.disallow?.length) args.push('--disallowedTools', opts.disallow.join(','));
   if (opts.model) args.push('--model', opts.model);
   for (const d of opts.addDirs || []) args.push('--add-dir', d);
   if (opts.resume) args.push('--resume', opts.resume);

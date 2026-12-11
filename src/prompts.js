@@ -75,6 +75,7 @@ function implementPrompt(t, pkgPath, plan, testsInfo) {
     'Rules for this run:',
     '- Check the pr-lessons skill (if installed) for past senior review comments that apply, and follow them.',
     '- Never commit, push, switch branches or change git history. FANG blocks those anyway.',
+    '- Work directly in this checkout (FANG already switched it to the ticket branch). No git worktrees, no parallel subagents.',
     `- Tests: ${testsInfo}`,
     '- Never run migrations, seeders, database clients or dependency installs. If the ticket needs one, finish with status "blocked" and say exactly what the developer should run.',
     '- If a command is blocked by FANG, do not try to work around it. Either continue without it or finish as blocked.',

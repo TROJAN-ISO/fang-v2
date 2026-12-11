@@ -84,3 +84,14 @@ test('auto mode posts by itself; clean PR auto-approves only when gated mode is 
     await waitFor(() => c.store.state.reviews['geekeeasia/wannahookup#7']?.status === 'approved');
   } finally { delete process.env.FAKE_CLEAN; }
 });
+
+test('auto review off: assigned PR waits for your click, then reviews on demand', async () => {
+  const { store, v } = setup({ autoReview: false });
+  await v.sync();
+  const id = 'geekeeasia/wannahookup#7';
+  assert.equal(store.state.reviews[id].status, 'waiting');
+  await new Promise((r) => setTimeout(r, 300));
+  assert.ok(!fs.existsSync(process.env.FAKE_RECORD), 'no Claude run while auto review is off');
+  await v.review(id);
+  assert.equal(store.state.reviews[id].status, 'has-findings');
+});

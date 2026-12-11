@@ -20,7 +20,7 @@ class Pipeline {
     this.store = store;
     this.getSettings = getSettings;
     this.getEnv = getEnv;
-    this.repoLocks = new Map(); // repo path → promise chain, one implementation per repo at a time
+    this.queue = Promise.resolve(); // one Raphael run at a time across all repos, in the repo's own checkout
     this.planning = new Set();
     this.pkgDir = path.join(os.tmpdir(), 'fang-tickets');
     fs.mkdirSync(this.pkgDir, { recursive: true });
@@ -112,6 +112,7 @@ class Pipeline {
         onEvent: (e) => this.trace(key, 'a1my', e)
       });
       this.store.addTokens('a1my', res.usage, key);
+      if (res.isError) throw new Error(`a1my stopped: ${String(res.text || 'Claude Code reported an error').slice(0, 300)}`);
       if (!res.json || !Array.isArray(res.json.steps)) throw new Error('a1my finished without a readable plan. Retry, or check the a1my skill output in Claude Code.');
       const latest = this.store.ticket(key);
       const stale = latest.commentCount !== t.commentCount;
@@ -134,12 +135,15 @@ class Pipeline {
     this.enqueue(key);
   }
 
-  enqueue(key) {
-    const repo = this.store.ticket(key).repo.path;
-    const prev = this.repoLocks.get(repo) || Promise.resolve();
-    const next = prev.then(() => this.implement(key)).catch(() => { /* recorded on the ticket */ });
-    this.repoLocks.set(repo, next);
+  // Runs fn after everything already queued; a failure never blocks the next job.
+  serial(fn) {
+    const next = this.queue.then(fn);
+    this.queue = next.catch(() => {});
     return next;
+  }
+
+  enqueue(key) {
+    return this.serial(() => this.implement(key)).catch(() => { /* recorded on the ticket */ });
   }
 
   trace(key, who, e) {
@@ -217,6 +221,7 @@ class Pipeline {
         prompt, resume, agent: s.implementer,
         permissionMode: 'acceptEdits',
         allow: ['Bash', 'Edit', 'Write', 'MultiEdit', 'Read', 'Grep', 'Glob', 'Skill'],
+        disallow: ['EnterWorktree', 'ExitWorktree'], // work in the repo's checkout, never a worktree
         addDirs: [this.pkgDir],
         guard,
         onEvent: (e) => this.trace(key, 'Raphael', e)
@@ -246,10 +251,7 @@ class Pipeline {
   async resolveBlocked(key, action, note) {
     const t = this.store.ticket(key);
     if (t.status !== 'blocked' || !t.sessionId) throw new Error('This ticket is not waiting on you.');
-    const prev = this.repoLocks.get(t.repo.path) || Promise.resolve();
-    const next = prev.then(() => this.runRaphael(key, { prompt: P.resumePrompt(action, note), resume: t.sessionId }));
-    this.repoLocks.set(t.repo.path, next.catch(() => {}));
-    return next;
+    return this.serial(() => this.runRaphael(key, { prompt: P.resumePrompt(action, note), resume: t.sessionId }));
   }
 
   async finish(key) {

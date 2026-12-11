@@ -40,11 +40,12 @@ class Veronica {
       this.store.updateReview(p.id, { ...p, assigned: true, headSha: sha, headRef: full.head?.ref, baseRef: full.base?.ref, body: full.body || '', additions: full.additions, deletions: full.deletions, changedFiles: full.changed_files });
       // Re-review only when new commits land.
       if (prev && prev.reviewedSha === sha && prev.status !== 'error') continue;
+      if (!this.getSettings().autoReview) { if (prev?.status !== 'reviewing') this.store.updateReview(p.id, { status: 'waiting' }); continue; }
       queued++;
       this.running = this.running.then(() => this.review(p.id)).catch(() => {});
     }
     this.store.state.lastFetch.github = Date.now();
-    this.store.log('GitHub', queued ? `${queued} PR${queued > 1 ? 's' : ''} to review` : 'Assigned PRs checked, nothing new', 'done');
+    this.store.log('GitHub', !this.getSettings().autoReview ? 'Assigned PRs checked, auto review is off' : queued ? `${queued} PR${queued > 1 ? 's' : ''} to review` : 'Assigned PRs checked, nothing new', 'done');
   }
 
   findLocalRepo(slug) {

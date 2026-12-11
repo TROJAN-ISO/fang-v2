@@ -61,7 +61,7 @@ class MyPRs {
     this.store.log('GitHub', `${prs.length} open PR${prs.length === 1 ? '' : 's'} of yours checked`, 'done');
   }
 
-  // Runs fn in the PR's local repo, queued behind anything else using that repo.
+  // Runs fn in the PR's local repo, queued behind any other Raphael run.
   async locked(id, label, fn) {
     const pr = this.store.state.myPRs[id];
     if (!pr) throw new Error('That PR is no longer open.');
@@ -73,8 +73,7 @@ class MyPRs {
     if (!repo) return stop(`${pr.repo} isn't in your scanned repos. Clone it under your repos folder and scan.`);
     this.store.updateMyPR(id, { status: 'fixing', task: label, error: null, log: [] });
     this.store.log('Raphael', `${label} on ${pr.repo} #${pr.number}`, 'work');
-    const locks = this.pipeline.repoLocks;
-    const run = (locks.get(repo.path) || Promise.resolve()).then(async () => {
+    return this.pipeline.serial(async () => {
       try {
         await fn(this.store.state.myPRs[id], repo);
       } catch (e) {
@@ -86,8 +85,6 @@ class MyPRs {
         this.store.log('Raphael', `${pr.repo} #${pr.number}: ${e.message}`, status === 'needs-you' ? 'blocked' : 'error');
       }
     });
-    locks.set(repo.path, run);
-    return run;
   }
 
   async agent(id, repo, prompt) {

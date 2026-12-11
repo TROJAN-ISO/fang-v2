@@ -58,7 +58,7 @@ const STATUS = {
 };
 const REVIEW_STATUS = {
   reviewing: ['Reviewing', 'work'], 'has-findings': ['Findings to post', 'wait'], clean: ['Ready to approve', 'good'],
-  commented: ['Commented', ''], approved: ['Approved', 'good'], draft: ['Draft, skipped', ''], error: ['Error', 'bad']
+  commented: ['Commented', ''], approved: ['Approved', 'good'], draft: ['Draft, skipped', ''], waiting: ['Auto review off', 'wait'], error: ['Error', 'bad']
 };
 const NEEDS_YOU_T = ['needs-repo', 'plan-ready', 'plan-stale', 'blocked', 'dirty', 'error', 'ship-failed'];
 const badge = (map, status) => { const [label, cls] = map[status] || [status || 'Unknown', '']; return el('span', { class: `badge ${cls}` }, label); };
@@ -164,7 +164,7 @@ function reviewItem(r) {
     r.status === 'reviewing' ? null : el('div', { class: 'actions' },
       r.status === 'has-findings' && !r.posted ? btn('Post', () => act(api.postReview(r.id), 'Comments posted'), 'sm outline') : null,
       r.status === 'clean' ? btn('Approve', () => act(api.approvePR(r.id), 'Approved'), 'sm good') : null,
-      btn('Review again', () => act(api.rerunReview(r.id), 'Reviewing again'), 'sm')));
+      btn(r.status === 'waiting' ? 'Review' : 'Review again', () => act(api.rerunReview(r.id), 'Reviewing'), 'sm')));
 }
 
 function fillHub() {
@@ -409,6 +409,7 @@ function renderSettings() {
         el('span', { class: 'small muted' }, 'Always on: agents can\'t commit or push, FANG only pushes GEEK-##### branches, secret-looking files are never committed, production credentials removed from agents, .env edits blocked, migrations, seeders, database clients and installs blocked.')),
       el('section', { class: 'panel' },
         el('h2', {}, 'Veronica'),
+        el('label', { class: 'radio' }, el('input', { type: 'checkbox', checked: d.autoReview, onChange: bind('autoReview') }), 'Review PRs assigned to me automatically (off: they wait for your Review click)'),
         field('Reviewer agent', el('input', { value: d.reviewer, onInput: bind('reviewer') })),
         el('fieldset', {}, el('legend', {}, 'Posting findings'), radio('veronicaPostMode', 'check', 'I check first, then post with one click (recommended)'), radio('veronicaPostMode', 'auto', 'Post automatically when the review finishes')),
         el('fieldset', {}, el('legend', {}, 'Approvals'), radio('approveMode', 'click', 'Wait for my click (recommended)'), radio('approveMode', 'auto', 'Auto-approve when there are no findings, the diff is small and CI passes')),
